@@ -104,4 +104,7 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  
+  struct usyscall* usyscall;//each process requires its own page with its own pid.
+  //kernel needs to know this for each process to read,map and free teh usyscall page.
 };

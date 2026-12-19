@@ -131,6 +131,12 @@ found:
     release(&p->lock);
     return 0;
   }
+  // Allocate a usyscall page.
+  if((p->usyscall = (struct usyscall *)kalloc()) == 0){
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
 
   // An empty user page table.
   p->pagetable = proc_pagetable(p);
@@ -139,9 +145,12 @@ found:
     release(&p->lock);
     return 0;
   }
-
+  //kalloc returns pages initialized with garbage values so they must be cleared
+  memset(p->usyscall, 0, PGSIZE);
+  p->usyscall->pid = p->pid;
   // Set up new context to start executing at forkret,
   // which returns to user space.
+  
   memset(&p->context, 0, sizeof(p->context));
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
@@ -158,6 +167,11 @@ freeproc(struct proc *p)
   if(p->trapframe)
     kfree((void*)p->trapframe);
   p->trapframe = 0;
+  //reversing allocation done by kalloc.
+  if(p->usyscall)
+    kfree((void*)p->usyscall);
+  p->usyscall = 0;
+  
   if(p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
   p->pagetable = 0;
@@ -182,7 +196,8 @@ proc_pagetable(struct proc *p)
   pagetable = uvmcreate();
   if(pagetable == 0)
     return 0;
-
+  
+  
   // map the trampoline code (for system call return)
   // at the highest user virtual address.
   // only the supervisor uses it, on the way
@@ -201,6 +216,16 @@ proc_pagetable(struct proc *p)
     uvmfree(pagetable, 0);
     return 0;
   }
+  //maps usyscall page right under trapframe and trampoline.
+  // if USYSCALL pagetable mapping fails mappages returns -ve.
+  if(mappages(pagetable, USYSCALL, PGSIZE,
+              (uint64)(p->usyscall), PTE_R | PTE_U) < 0){
+    uvmunmap(pagetable, TRAMPOLINE, 1, 0);
+    uvmunmap(pagetable, TRAPFRAME, 1, 0);
+    //uvmfree panics at unfreed non table mappings so everything before the failed usyscall (TRAMPOLINE,TRAPFRAME) must be freed first.
+    uvmfree(pagetable, 0); // used here to free the tables.
+    return 0;
+  }
 
   return pagetable;
 }
@@ -212,6 +237,7 @@ proc_freepagetable(pagetable_t pagetable, uint64 sz)
 {
   uvmunmap(pagetable, TRAMPOLINE, 1, 0);
   uvmunmap(pagetable, TRAPFRAME, 1, 0);
+  uvmunmap(pagetable, USYSCALL, 1, 0);
   uvmfree(pagetable, sz);
 }
 
